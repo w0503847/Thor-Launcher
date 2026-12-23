@@ -44,6 +44,9 @@ jobs:
           mkdir -p "$HOME/.android"
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode --ignore-garbage > "$HOME/.android/debug.keystore"
           keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey
+          # The runner sets XDG_CONFIG_HOME, which otherwise makes Gradle look
+          # elsewhere and quietly generate a throwaway key.
+          echo "ANDROID_USER_HOME=$HOME/.android" >> "$GITHUB_ENV"
 
       - name: Install Android SDK packages
         run: |
@@ -68,7 +71,12 @@ jobs:
         run: |
           APK="loki-custom-test-$GITHUB_RUN_NUMBER.apk"
           cp app/build/outputs/apk/release/app-release.apk "$APK"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK" | tee certs.txt
+          EXPECTED=$(keytool -exportcert -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | sha256sum | cut -d' ' -f1)
+          if ! grep -q "$EXPECTED" certs.txt; then
+            echo "::error::The APK was not signed with the key from SIGNING_KEYSTORE_BASE64."
+            exit 1
+          fi
           echo "APK=$APK" >> "$GITHUB_ENV"
 
       - name: Publish test build
